@@ -433,7 +433,7 @@ class TestModelExecutorConstruction:
                 )
                 self._param = nn.Parameter(torch.zeros(1))
 
-        ModelExecutor(_FakeGlmNext(), {"python_graph_backend": "off"}, max_seqs_per_batch=4)
+        ModelExecutor(_FakeGlmNext(), {}, max_seqs_per_batch=4)
         first_attention = mock_backend.call_args.args[0]
         assert first_attention.num_heads == 8
         assert first_attention.num_kv_heads == 1
@@ -443,12 +443,26 @@ class TestModelExecutorConstruction:
         "xllm.python.model_executor.executor._create_attention_backend",
         return_value=StubAttentionBackend(),
     )
-    def test_graph_backend_off_variants(self, _mock_backend):
-        for off_value in ("off", "", "none", "0"):
-            model = _FakeModel(num_layers=1)
-            executor = ModelExecutor(model, {"python_graph_backend": off_value}, max_seqs_per_batch=4)
-            assert executor.decode_graph_runner is None
-            assert executor.inductor_runner is None
+    @pytest.mark.parametrize(
+        ("enabled", "backend", "expects_graph"),
+        [
+            (False, None, False),
+            (False, "aclgraph", False),
+            (False, "inductor", False),
+            (True, None, True),
+            (True, "ACLGraph", True),
+        ],
+    )
+    def test_npu_graph_switch(
+        self, _mock_backend: MagicMock, enabled: bool, backend: str | None, expects_graph: bool
+    ) -> None:
+        config = {"enable_graph": enabled, "max_position_embeddings": 128}
+        if backend is not None:
+            config["python_graph_backend"] = backend
+        with patch("xllm.python.model_executor.executor.current_platform.is_npu", return_value=True):
+            executor = ModelExecutor(_FakeModel(num_layers=1), config, max_seqs_per_batch=4)
+        assert isinstance(executor.decode_graph_runner, DecodeAclGraphRunner) == expects_graph
+        assert executor.inductor_runner is None
 
     @patch("xllm.python.model_executor.executor.DecodeCudaGraphRunner")
     @patch("xllm.python.model_executor.executor._create_attention_backend")
@@ -462,6 +476,7 @@ class TestModelExecutorConstruction:
                 "dp_size": 2,
                 "dp_rank": 1,
                 "max_position_embeddings": 128,
+                "enable_graph": True,
                 "python_graph_backend": "cudagraphs",
             },
             max_seqs_per_batch=4,
@@ -478,17 +493,22 @@ class TestModelExecutorConstruction:
         )
 
     @patch("xllm.python.model_executor.executor._create_attention_backend")
-    def test_data_parallel_rejects_unsupported_graph_backend(self, mock_create):
+    @pytest.mark.parametrize("backend", ["inductor", "off", "none", "0", ""])
+    def test_npu_data_parallel_rejects_unsupported_graph_backend(self, mock_create, backend: str):
         mock_create.return_value = StubAttentionBackend()
         model = _FakeModel(num_layers=1)
 
-        with pytest.raises(NotImplementedError, match="supports cudagraphs and aclgraph only"):
+        with (
+            patch("xllm.python.model_executor.executor.current_platform.is_npu", return_value=True),
+            pytest.raises(NotImplementedError, match="supports cudagraphs and aclgraph only"),
+        ):
             ModelExecutor(
                 model,
                 {
                     "dp_size": 2,
                     "max_position_embeddings": 128,
-                    "python_graph_backend": "inductor",
+                    "enable_graph": True,
+                    "python_graph_backend": backend,
                 },
                 max_seqs_per_batch=4,
             )
@@ -1112,7 +1132,7 @@ def test_runners_share_bound_layer_caches(mock_create: MagicMock) -> None:
     mock_create.return_value = backend
     executor = ModelExecutor(
         _FakeModel(num_layers=2),
-        {"python_graph_backend": "aclgraph", "max_position_embeddings": 128},
+        {"enable_graph": True, "python_graph_backend": "aclgraph", "max_position_embeddings": 128},
         max_seqs_per_batch=4,
     )
     caches = [LayerCache(torch.ones(1), torch.full((1,), 2.0)) for _ in range(2)]
@@ -1472,7 +1492,7 @@ class TestExecuteRouting:
         model = _FakeModel(num_layers=1)
         executor = ModelExecutor(
             model,
-            {"enable_graph": False, "python_graph_backend": "off", "dp_size": dp_size},
+            {"enable_graph": False, "dp_size": dp_size},
             max_seqs_per_batch=4,
         )
         assert executor.decode_graph_runner is None
@@ -1607,7 +1627,7 @@ def test_explicit_deepstack_inputs_reach_eager_decoder_without_stale_state() -> 
     model.model = VisualDecoder()
     backend = StubAttentionBackend()
     with patch("xllm.python.model_executor.executor._create_attention_backend", return_value=backend):
-        executor = ModelExecutor(model, {"python_graph_backend": "off"}, max_seqs_per_batch=4)
+        executor = ModelExecutor(model, {}, max_seqs_per_batch=4)
     executor.bind_kv_caches([(torch.zeros(1), torch.zeros(1))])
     executor.decode_graph_runner = create_autospec(DecodeAclGraphRunner, instance=True)
     executor.inductor_runner = MagicMock()
@@ -1629,7 +1649,7 @@ def test_executor_admits_startup_graphs_and_runs_larger_serving_batches_eagerly(
     backend = _PagedStubAttentionBackend()
     model = _FakeModel(num_layers=1)
     with patch("xllm.python.model_executor.executor._create_attention_backend", return_value=backend):
-        executor = ModelExecutor(model, {"python_graph_backend": "off"}, max_seqs_per_batch=4)
+        executor = ModelExecutor(model, {}, max_seqs_per_batch=4)
     executor.bind_kv_caches([(torch.zeros(1), torch.zeros(1))])
     executor.eager_runner = EagerRunner(model, backend, torch.device("cpu"))
     runner = DecodeAclGraphRunner(
@@ -1686,7 +1706,7 @@ def test_context_parallel_rejects_data_parallel_combination(_mock_create):
     with pytest.raises(NotImplementedError, match="Python CP requires dp_size == 1"):
         ModelExecutor(
             _FakeModel(num_layers=1),
-            {"cp_size": 2, "dp_size": 2, "python_graph_backend": "off"},
+            {"cp_size": 2, "dp_size": 2},
             max_seqs_per_batch=4,
         )
 
@@ -1731,8 +1751,9 @@ def test_qwen_mtp_capacity_buckets_keep_vlm_on_host_lengths(backend: str, expect
             _FakeModel(),
             {
                 "model_type": "qwen3_5",
-                "kv_capacity_mode": "host" if backend == "vlm" else "device",
-                "num_decode_tokens_per_req": 4,
+                "speculative_algorithm": "mtp",
+                "num_speculative_tokens": 3,
+                "enable_graph": True,
                 "python_graph_backend": "aclgraph",
                 "max_position_embeddings": 512,
             },
@@ -1808,7 +1829,8 @@ def test_acl_graph_capacity_preserves_complete_decode_requests(dp_size: int, loc
             _FakeModel(),
             {
                 "dp_size": dp_size,
-                "num_decode_tokens_per_req": 4,
+                "num_speculative_tokens": 3,
+                "enable_graph": True,
                 "python_graph_backend": "aclgraph",
                 "max_position_embeddings": 128,
             },
@@ -1824,7 +1846,10 @@ def test_acl_graph_capacity_preserves_complete_decode_requests(dp_size: int, loc
 @pytest.mark.parametrize("layer_synchronized", [False, True])
 def test_context_kv_eager_fallback_keeps_cache_and_synchronizer(layer_synchronized: bool) -> None:
     config = {
-        "num_decode_tokens_per_req": 3,
+        "is_draft_engine": True,
+        "speculative_algorithm": "DFlash",
+        "num_speculative_tokens": 2,
+        "enable_graph": True,
         "python_graph_backend": "aclgraph",
         "max_position_embeddings": 128,
     }
