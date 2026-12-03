@@ -188,7 +188,7 @@ class DecodeAclGraphRunner(AclGraphRunner):
         enable_mega_moe_token_mask: bool = False,
         *,
         enable_graph_mode_decode_no_padding: bool = False,
-        kv_capacity_mode: Literal["host", "device"] | None = None,
+        kv_capacity_mode: Literal["host", "device", "fixed_device"] | None = None,
         fixed_dp_graph_layout: bool = False,
         private_swa_window: bool = False,
     ) -> None:
@@ -197,11 +197,10 @@ class DecodeAclGraphRunner(AclGraphRunner):
         self.dp_rank = dp_rank
         self.max_batch = (max_batch + dp_size - 1) // dp_size
         self.max_model_len = max_model_len
-        self.num_speculative_tokens = num_speculative_tokens
+        self.num_decode_tokens_per_req = num_decode_tokens_per_req
         self._private_swa_window = private_swa_window
         self._fixed_dp_graph_layout = fixed_dp_graph_layout or self._private_swa_window
-        self._is_spec_draft = is_spec_draft
-        self.captures_kv_writes = is_spec_draft and speculative_algorithm.lower() in ("dflash", "dflash2", "dspark")
+        self.captures_kv_writes = False
         self._max_capture_tokens: int | None = getattr(model, "graph_capture_token_limit", None)
         self._enable_decode_no_padding = enable_graph_mode_decode_no_padding
         # New exact shapes can arrive while native input preparation copies
@@ -245,10 +244,10 @@ class DecodeAclGraphRunner(AclGraphRunner):
         # Compressed-tail signature is fixed after bind; cache it once instead
         # of rescanning every layer cache on each decode step.
         self._uses_compressed_kpool_tail = any(is_compact_kpool_tail(cache.kpool_tail) for cache in layer_caches)
-        if self.captures_kv_writes:
-            self.captures_kv_writes = self._private_swa_window or all(
-                cache.key is not None and cache.value is not None and cache.swa is None for cache in layer_caches
-            )
+        self.captures_kv_writes = self._private_swa_window or (
+            all(cache.key is not None and cache.value is not None and cache.swa is None for cache in layer_caches)
+            and getattr(self.model, "context_projection_weight", None) is not None
+        )
 
     @torch.inference_mode()
     def _capture_kv_write_variants(self, metadata: AttentionMetadata) -> None:
@@ -714,7 +713,7 @@ class DecodeAclGraphRunner(AclGraphRunner):
         if expanded is not None:
             return expanded
         dummy_verify = (
-            self._fixed_dp_graph_layout and self.num_speculative_tokens > 0 and getattr(metadata, "is_dummy", False)
+            self._fixed_dp_graph_layout and self.num_decode_tokens_per_req > 1 and getattr(metadata, "is_dummy", False)
         )
         if not (getattr(metadata, "is_target_verify", False) or dummy_verify):
             return None
@@ -2163,7 +2162,7 @@ class DecodeAclGraphRunner(AclGraphRunner):
         if (
             query_width is None
             or query_width <= 0
-            or (self._private_swa_window and query_width != self.num_speculative_tokens)
+            or (self._private_swa_window and query_width != self.num_decode_tokens_per_req - 1)
         ):
             return None
         sequence_count = q_seq_lens.numel()
@@ -2391,7 +2390,6 @@ class DecodeAclGraphRunner(AclGraphRunner):
             decode_kv_per_request=True,
             decode_query_width=query_width,
             dsa_graph_mode=self._private_swa_window,
-            num_speculative_tokens=getattr(metadata, "num_speculative_tokens", 0),
             dp_execution_token_counts=(token_count,) * self.dp_size if self.dp_size > 1 else (),
             dp_is_decode=(1,) * self.dp_size if self.dp_size > 1 else (),
         )

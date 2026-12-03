@@ -381,11 +381,6 @@ py::dict PyCausalLM::build_config_dict(const ModelContext& context) const {
   d["enable_dsa_multi_stream"] = execution_config.enable_dsa_multi_stream();
   d["enable_attn_dp_weight_sharding"] =
       execution_config.enable_attn_dp_weight_sharding();
-  CHECK(!enable_attn_dp_weight_sharding ||
-        model_args_.model_type() == "glm_moe_dsa" ||
-        model_args_.model_type() == "glm_moe_dsa_mtp")
-      << "--enable_attn_dp_weight_sharding only supports Python GLM MLA models";
-  d["enable_attn_dp_weight_sharding"] = enable_attn_dp_weight_sharding;
   if (Platform::is_npu()) {
     const auto& backend = context.npu_python_graph_backend();
     d["enable_graph"] = backend.has_value();

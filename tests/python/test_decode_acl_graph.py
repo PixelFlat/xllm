@@ -120,7 +120,7 @@ def _capacity_metadata(rows: int, kv_length: int = 1, query_width: int = 1, page
 
 
 def test_fixed_dp_verify_reuses_capture_when_a_rank_becomes_empty() -> None:
-    runner = _runner(max_batch=32, dp_size=2, num_speculative_tokens=5, fixed_dp_graph_layout=True)
+    runner = _runner(max_batch=32, dp_size=2, num_decode_tokens_per_req=6, fixed_dp_graph_layout=True)
 
     def capture(*_args: object, graph_key: tuple[object, ...], **_kwargs: object) -> None:
         runner._graphs[graph_key] = AclGraphEntry()
@@ -426,10 +426,8 @@ def test_fixed_draft_graph_uses_configured_width_without_reading_query_lengths(w
         torch.device("cpu"),
         max_batch=2 * width,
         max_model_len=16,
-        num_speculative_tokens=width,
+        num_decode_tokens_per_req=width + 1,
         private_swa_window=True,
-        is_spec_draft=True,
-        speculative_algorithm="dspark",
     )
     table = torch.tensor([[2, 3], [5, 7]], dtype=torch.int32)
     metadata = _non_causal_metadata(table, width)
@@ -708,7 +706,6 @@ def test_dspark_graph_capacity_does_not_use_model_maximum() -> None:
     runner.max_model_len = 1_048_576
     runner.attention_backend.logical_page_size = 128
     input_ids = torch.arange(2, dtype=torch.int32)
-    positions = input_ids.clone()
     metadata = _non_causal_metadata(torch.zeros(1, 128, dtype=torch.int32))
     metadata.kv_seq_lens.fill_(15 * 128)
     metadata.kv_seq_lens_host_values = [15 * 128]
@@ -1543,7 +1540,7 @@ def test_fill_entry_refreshes_mega_moe_mask_in_place(dp_size: int) -> None:
 
 def test_dsa_graph_tables_use_compressed_block_counts() -> None:
     attention_backend = DsaAttentionBackend(
-        [1, 4, 128], 128, 3, 16, 512, 512, 32, 128, 64, torch.device("cpu"), torch.bfloat16
+        [1, 4, 128], 128, 3, 16, 512, 32, 128, 64, torch.device("cpu"), torch.bfloat16
     )
     runner = DecodeAclGraphRunner(
         nn.Identity(),
@@ -1917,9 +1914,7 @@ def test_dsv4_decode_admits_scheduler_slots_when_top_level_mapping_is_empty() ->
 
 def test_fill_entry_uses_scheduler_slots_for_dsv4_decode() -> None:
     runner = _runner()
-    runner.attention_backend = DsaAttentionBackend(
-        [1], 4, 1, 16, 512, 512, 32, 128, 64, torch.device("cpu"), torch.bfloat16
-    )
+    runner.attention_backend = DsaAttentionBackend([1], 4, 1, 16, 512, 32, 128, 64, torch.device("cpu"), torch.bfloat16)
 
     input_ids = torch.arange(4, dtype=torch.int32)
     positions = torch.arange(4, dtype=torch.int32)

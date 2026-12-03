@@ -380,7 +380,7 @@ CompositeBlockManager::PartitionMap build_composite_partitions(
       CHECK_GT(options.swa_num_blocks(), 0u)
           << "swa_num_blocks must be provided by the KV cache estimator";
       opts.num_blocks(options.swa_num_blocks())
-          .sliding_window_size(partition.window_size());
+          .sliding_window_size(partition.sliding_window());
       if (options.enable_swa_bounded_replay()) {
         auto decoder_opts = opts;
         // Grouped physical partitions use consecutive ordinals from zero.

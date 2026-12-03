@@ -370,13 +370,11 @@ TEST(NpuCpCapabilityTest, PythonGlm5NextCapabilityGate) {
 
   execution_config.python_graph_backend("inductor");
   options.enable_graph(true);
-  EXPECT_NE(validate_context_parallel_config(options,
-                                             EngineType::LLM,
-                                             "glm5_next",
-                                             /*global_world_size=*/8)
-                .value_or("")
-                .find("EagerRunner"),
-            std::string::npos);
+  EXPECT_NE(
+      validate_context_parallel_config(options, EngineType::LLM, "glm5_next")
+          .value_or("")
+          .find("EagerRunner"),
+      std::string::npos);
 
   execution_config.python_graph_backend("aclgraph");
   for (int32_t dp_size : {1, 2}) {

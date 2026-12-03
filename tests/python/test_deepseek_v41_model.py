@@ -249,10 +249,8 @@ def test_dspark_swa_context_graph_preserves_padding_and_matches_eager(
         device,
         max_batch=4,
         max_model_len=128,
-        num_speculative_tokens=3,
+        num_decode_tokens_per_req=4,
         private_swa_window=True,
-        is_spec_draft=True,
-        speculative_algorithm="dspark",
     )
     runner.bind_layer_caches(caches)
     runner._capture_kv_write_variants(SimpleNamespace(q_seq_lens=torch.ones(1, dtype=torch.int32)))
@@ -982,6 +980,7 @@ def _make_csa2_backend(
         sliding_window=cfg.sliding_window,
         n_layers=cfg.n_layers,
         num_heads=cfg.n_heads,
+        attn_head_dim=cfg.head_dim,
         index_topk=cfg.index_topk,
         index_n_heads=cfg.index_n_heads,
         index_head_dim=cfg.index_head_dim,
@@ -2428,7 +2427,6 @@ def test_graph_tables_preserve_logical_swa_and_token_capacity(max_model_len: int
     static = SimpleNamespace(multi_block_tables=tables, dsa_graph_token_capacity=max_model_len)
     runner = DecodeAclGraphRunner.__new__(DecodeAclGraphRunner)
     runner.attention_backend = backend
-    swa_flat = torch.arange(5 * window).reshape(-1, 1)
     for length in (window - 1, window, window + 1, 2 * window - 1, 2 * window, 2 * window + 1, max_model_len):
         live_begin = max(0, length - window) // window
         page_count = (length + window - 1) // window
@@ -2497,7 +2495,7 @@ def test_native_target_graph_reuses_tables_across_kv_lengths() -> None:
         max_batch=32,
         max_model_len=32767,
         dp_size=4,
-        num_speculative_tokens=5,
+        num_decode_tokens_per_req=6,
         fixed_dp_graph_layout=True,
     )
     inputs = torch.arange(6)

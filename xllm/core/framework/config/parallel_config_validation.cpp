@@ -34,9 +34,9 @@ limitations under the License.
 #include "models/model_registry.h"
 
 namespace xllm {
-void validate_layerwise_split_size_startup_config(const Options& options,
-                                                  const std::string& model_type,
-                                                  int32_t global_world_size) {
+void validate_layerwise_split_size_startup_config(
+    const Options& options,
+    const std::string& model_type) {
   const ParallelConfig& parallel_config = ParallelConfig::get_instance();
   const int32_t layerwise_split_size = parallel_config.layerwise_split_size();
   CHECK_GE(layerwise_split_size, 1)

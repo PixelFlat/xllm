@@ -1751,8 +1751,8 @@ def test_qwen_mtp_capacity_buckets_keep_vlm_on_host_lengths(backend: str, expect
             _FakeModel(),
             {
                 "model_type": "qwen3_5",
-                "speculative_algorithm": "mtp",
-                "num_speculative_tokens": 3,
+                "kv_capacity_mode": "host" if backend == "vlm" else "device",
+                "num_decode_tokens_per_req": 4,
                 "enable_graph": True,
                 "python_graph_backend": "aclgraph",
                 "max_position_embeddings": 512,
@@ -1829,7 +1829,7 @@ def test_acl_graph_capacity_preserves_complete_decode_requests(dp_size: int, loc
             _FakeModel(),
             {
                 "dp_size": dp_size,
-                "num_speculative_tokens": 3,
+                "num_decode_tokens_per_req": 4,
                 "enable_graph": True,
                 "python_graph_backend": "aclgraph",
                 "max_position_embeddings": 128,
@@ -1846,9 +1846,7 @@ def test_acl_graph_capacity_preserves_complete_decode_requests(dp_size: int, loc
 @pytest.mark.parametrize("layer_synchronized", [False, True])
 def test_context_kv_eager_fallback_keeps_cache_and_synchronizer(layer_synchronized: bool) -> None:
     config = {
-        "is_draft_engine": True,
-        "speculative_algorithm": "DFlash",
-        "num_speculative_tokens": 2,
+        "num_decode_tokens_per_req": 3,
         "enable_graph": True,
         "python_graph_backend": "aclgraph",
         "max_position_embeddings": 128,

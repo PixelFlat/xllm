@@ -609,10 +609,6 @@ PyAttentionMetadataView::decoder_replay_dp_token_counts() const {
   return decoder_replay_dp_token_counts_;
 }
 
-int32_t PyAttentionMetadataView::num_speculative_tokens() const {
-  return metadata_->num_speculative_tokens;
-}
-
 bool PyAttentionMetadataView::is_dummy() const { return metadata_->is_dummy; }
 
 torch::Tensor PyAttentionMetadataView::make_host_int32_view(

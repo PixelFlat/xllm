@@ -132,7 +132,6 @@ void adapt_mtp_args(ModelArgs& args, [[maybe_unused]] bool is_python_model) {
 void adapt_dspark_args(ModelArgs& args,
                        [[maybe_unused]] const JsonReader& config,
                        [[maybe_unused]] bool is_python_model) {
-  args.layers_to_capture({});
 #if defined(USE_NPU)
   if (args.model_type() == "deepseek_v41") {
     CHECK(is_python_model)

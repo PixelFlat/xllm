@@ -127,6 +127,7 @@ def _create_attention_backend(
             kv_sources = list(config.get("kv_source_layer_ids", []))
             return Csa2AttentionBackend(
                 **dsa_kwargs,
+                attn_head_dim=first_attention.head_dim,
                 kv_source_layer_ids=kv_sources,
                 index_source_layer_ids=list(config.get("index_source_layer_ids", [])),
                 candidate_source_layer_id=int(config.get("candidate_source_layer_id", -1)),
@@ -337,8 +338,10 @@ class ModelExecutor:
 
         first_parameter = next(model.parameters())
         device = first_parameter.device
+        max_decode_seqs = max(max_seqs_per_batch, 1)
+        max_decode_tokens = int(config.get("max_decode_tokens", max_decode_seqs * num_decode_tokens_per_req))
         # Block queries attend to temporary KV. Accepted context is committed separately.
-        private_swa_window = model_type == "deepseek_v41_dspark" and num_speculative_tokens > 0
+        private_swa_window = model_type == "deepseek_v41_dspark" and num_decode_tokens_per_req > 1
         self.attention_backend = _create_attention_backend(
             first_attention,
             device,
@@ -399,13 +402,8 @@ class ModelExecutor:
                 enable_mega_moe_token_mask=bool(config.get("enable_mega_moe", False)),
                 enable_graph_mode_decode_no_padding=bool(config.get("enable_graph_mode_decode_no_padding", False)),
                 private_swa_window=private_swa_window,
-                kv_capacity_mode=kv_capacity_mode,
-                fixed_dp_graph_layout=(
-                    dp_size > 1
-                    and model_type == "deepseek_v41"
-                    and speculative_algorithm == "dspark"
-                    and num_speculative_tokens > 0
-                ),
+                kv_capacity_mode=config.get("kv_capacity_mode"),
+                fixed_dp_graph_layout=(dp_size > 1 and model_type == "deepseek_v41" and num_decode_tokens_per_req > 1),
             )
         else:
             from xllm.python.model_executor.runners.inductor import InductorRunner
